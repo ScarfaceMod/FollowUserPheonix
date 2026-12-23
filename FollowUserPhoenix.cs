@@ -1,5 +1,3 @@
-// "Follow user" without touching Discord's files: a right-click app command arrives through
-// Discord's gateway, and the local Discord client is driven through its RPC pipe.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -17,7 +15,6 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-// An error that retrying cannot fix; shown to the user.
 public class FatalException : Exception { public FatalException(string message) : base(message) { } }
 public class RpcException : Exception { public RpcException(string message) : base(message) { } }
 public class ApiException : Exception
@@ -103,7 +100,6 @@ public static class Api
     }
 }
 
-// Local connection to the running Discord client.
 public class Rpc : IDisposable
 {
     public static string PipePrefix = "discord-ipc-";
@@ -191,7 +187,6 @@ public class Rpc : IDisposable
     public void Dispose() { pipe.Dispose(); }
 }
 
-// Everything runs on the UI thread, so the fields need no locking.
 public class Follower
 {
     public const string Redirect = "http://localhost";
@@ -222,7 +217,6 @@ public class Follower
             catch (HttpRequestException) { OnStatus("Pas d'internet, nouvel essai..."); }
             await Task.Delay(RetryMs);
         }
-        // Either loop only ends with an error that retrying cannot fix.
         try { await await Task.WhenAny(RunRpc(), RunGateway()); }
         finally { life.Cancel(); }
     }
@@ -252,7 +246,6 @@ public class Follower
         await ShowMenuState();
     }
 
-    // Tells whether the right-click entry can appear: it needs the command and the app on the account.
     public async Task ShowMenuState()
     {
         object app = await Api.Bot(config.BotToken, "GET", "/applications/@me", null);
@@ -260,8 +253,6 @@ public class Follower
         bool created = (commands as object[] ?? new object[0]).Any(c => Json.Str(c, "name") == "Follow user" && Json.Str(c, "type") == "2");
         OnMenuState(created && Json.Str(app, "approximate_user_install_count") != "0");
     }
-
-    // ---- Local Discord client ----
 
     async Task RunRpc()
     {
@@ -303,7 +294,7 @@ public class Follower
             form["grant_type"] = "refresh_token";
             form["refresh_token"] = config.RefreshToken;
             try { tokens = await Api.Token(form); }
-            catch (ApiException error) { if (error.Status != 400) throw; } // Expired: ask again below.
+            catch (ApiException error) { if (error.Status != 400) throw; } 
             form.Remove("refresh_token");
         }
         if (tokens == null)
@@ -314,7 +305,6 @@ public class Follower
             catch (RpcException error)
             {
                 if (!error.Message.Contains("invalid_scope")) throw;
-                // Discord only grants "rpc" to the app's owner and its accepted testers.
                 throw new FatalException(connection.UserId != appOwner
                     ? "L'application appartient à un autre compte que celui ouvert dans Discord. Crée-la avec ce compte, ou ajoute-le dans App Testers et accepte l'invitation."
                     : "Discord refuse la permission « rpc » à cette application. Ajoute ton compte dans App Testers, accepte l'invitation, puis réessaie.");
@@ -338,7 +328,6 @@ public class Follower
         try
         {
             if (Target == null || rpc == null) return;
-            // The event does not say which channel was joined, so look for it.
             if (evt == "VOICE_STATE_CREATE" && Json.Str(data, "user", "id") == Target) await Join();
             if (evt == "CHANNEL_CREATE" && IsVoice(data))
             {
@@ -365,7 +354,7 @@ public class Follower
         {
             object[] states;
             try { states = Json.List(await rpc.Command("GET_CHANNEL", new { channel_id = channel }), "voice_states"); }
-            catch (RpcException) { continue; } // A channel we may not see.
+            catch (RpcException) { continue; } 
             foreach (object state in states)
             {
                 string nick = Json.Str(state, "nick"), id = Json.Str(state, "user", "id");
@@ -383,15 +372,14 @@ public class Follower
             await Join();
         }
         catch (RpcException error) { OnStatus("Erreur : " + error.Message); }
-        catch (IOException) { } // Discord closed: RunRpc reconnects and watches again.
+        catch (IOException) { } 
     }
 
-    // shortcut: old servers stay subscribed until Discord restarts, unsubscribe if someone follows across dozens of servers.
     async Task Subscribe(string channel)
     {
         if (!subscribed.Add(channel)) return;
         try { await rpc.Command("SUBSCRIBE", new { channel_id = channel }, "VOICE_STATE_CREATE"); }
-        catch (RpcException) { subscribed.Remove(channel); } // A channel we may not see.
+        catch (RpcException) { subscribed.Remove(channel); }
     }
 
     async Task Join()
@@ -414,7 +402,6 @@ public class Follower
         return true;
     }
 
-    // Null when following has started, otherwise the reason it cannot.
     public string Follow(string target, string server)
     {
         if (rpc == null) return "Discord n'est pas encore connecté à FollowUser.";
@@ -434,8 +421,6 @@ public class Follower
         OnStatus(Target == null ? "Prêt. Choisis quelqu'un à suivre." : "Suivi en cours.");
     }
 
-    // ---- Right-click command ----
-
     async Task RunGateway()
     {
         int wait = RetryMs;
@@ -445,7 +430,6 @@ public class Follower
             try { await GatewaySession(); }
             catch (WebSocketException) { }
             catch (OperationCanceledException) { }
-            // Back off: Discord resets the bot token after 1000 logins in a day.
             wait = lasted.ElapsedMilliseconds > 60000 ? RetryMs : Math.Min(wait * 2, 300000);
             await Task.Delay(wait, life.Token);
         }
@@ -479,7 +463,7 @@ public class Follower
                         await send(1, sequence);
                     }
                 }
-                catch (Exception) { socket.Abort(); } // The read loop below reports the lost connection.
+                catch (Exception) { socket.Abort(); } 
             };
             try
             {
@@ -530,7 +514,6 @@ public class Follower
         try
         {
             string target = Json.Str(interaction, "data", "target_id"), answer;
-            // Anyone may install the app, but only its owner may move the owner.
             if (rpc != null && Json.Str(interaction, "member", "user", "id") != owner) answer = "Cette application n'est pas à toi.";
             else if (target == Target) { Stop(); answer = "Tu ne suis plus <@" + target + ">."; }
             else answer = Follow(target, Json.Str(interaction, "guild_id"))
@@ -608,7 +591,6 @@ public class PhoenixForm : Form
         secret = AddSecret("Client Secret", 200, config.ClientSecret);
         connect = AddButton(setup, "Connecter", 272, Blue, delegate
         {
-            // Other credentials mean another app, so the old login no longer applies.
             bool changed = token.Text.Trim() != config.BotToken || secret.Text.Trim() != config.ClientSecret;
             config.BotToken = token.Text.Trim();
             config.ClientSecret = secret.Text.Trim();
@@ -620,7 +602,6 @@ public class PhoenixForm : Form
         ShowSetup(config.RefreshToken == "");
         ShowStatus(config.RefreshToken == "" ? "Pas encore configuré." : "Connexion...");
         Shown += delegate { if (config.RefreshToken != "") Start(false); };
-        // Coming back from the browser: the app may have just been added.
         Activated += delegate { if (activate.Visible) RefreshMenuState(); };
     }
 
@@ -628,7 +609,7 @@ public class PhoenixForm : Form
     {
         base.OnHandleCreated(e);
         int on = 1;
-        DwmSetWindowAttribute(Handle, 20, ref on, 4); // Dark title bar; older Windows ignores it.
+        DwmSetWindowAttribute(Handle, 20, ref on, 4); 
     }
 
     static Panel NewPanel() { return new Panel { Location = new Point(0, 125), Size = new Size(420, 340) }; }
@@ -655,7 +636,6 @@ public class PhoenixForm : Form
     {
         main.Controls.Add(new Label { Text = label, Location = new Point(17, y), Size = new Size(300, 22), ForeColor = Grey });
         var box = new ComboBox { Location = new Point(20, y + 26), Size = new Size(380, 28), DropDownStyle = style, FlatStyle = FlatStyle.Flat, BackColor = Field, ForeColor = Light };
-        // Windows would draw the selected entry white.
         box.DrawMode = DrawMode.OwnerDrawFixed;
         box.DrawItem += (sender, e) =>
         {
@@ -696,7 +676,6 @@ public class PhoenixForm : Form
         if (follower == null || !follower.Connected) { ShowStatus("Discord n'est pas encore connecté."); return; }
         if (follower.Target != null) { follower.Stop(); return; }
         var server = servers.SelectedItem as Choice;
-        // Typing over a selected name clears SelectedItem, so a pasted id is read from the text.
         var chosen = people.SelectedItem as Choice;
         string id = chosen != null ? chosen.Id : people.Text.Trim();
         string problem = server == null ? "Choisis d'abord un serveur."
@@ -721,7 +700,7 @@ public class PhoenixForm : Form
         try
         {
             Choice[] found = await follower.PeopleInVoice(server.Id);
-            if (servers.SelectedItem != server) return; // Another server was chosen meanwhile.
+            if (servers.SelectedItem != server) return;
             people.Items.Clear();
             people.Text = "";
             people.Items.AddRange(found);
@@ -733,7 +712,7 @@ public class PhoenixForm : Form
     async void RefreshMenuState()
     {
         try { if (follower != null) await follower.ShowMenuState(); }
-        catch (Exception) { } // Only a hint: the next activation checks again.
+        catch (Exception) { }
     }
 
     async void Start(bool firstTime)
